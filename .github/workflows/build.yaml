@@ -1,8 +1,13 @@
 name: Build
 
+# Manual only: macOS is built on paid runners, a push must not spend money
 on:
-- push
-- pull_request
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Publish the archives as a release with this tag, for example 2026-11-05-mfr1; empty - only build
+        type: string
+        default: ''
 
 env:
   VCPKG_REVISION: 6d332a018c433fad20822ff4b536e4ccdc3413bd
@@ -15,8 +20,6 @@ jobs:
         args:
           - triplet: x64-linux-dynamic
             runner_image: ubuntu-latest
-          - triplet: arm64-linux-dynamic
-            runner_image: ubuntu-24.04-arm
     runs-on: ${{ matrix.args.runner_image }}
     container:
       image: almalinux:9
@@ -131,18 +134,20 @@ jobs:
 
   macos:
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         args:
           - triplet: arm64-osx-dynamic
-            runner_image: macos-15
+            runner_image: namespace-profile-mac-arm
           - triplet: x64-osx-dynamic
-            runner_image: macos-15-intel
+            # Rosetta runs the x86_64 tools which are built on the way
+            runner_image: namespace-profile-mac-arm
     runs-on: ${{ matrix.args.runner_image }}
     name: ${{ matrix.args.triplet }}
     env:
       binary_cache_path: /Users/Shared/vcpkg-binary-cache/
       VCPKG_BINARY_SOURCES: "clear;files,/Users/Shared/vcpkg-binary-cache/,readwrite"
+      VCPKG_INSTALLATION_ROOT: /Users/Shared/vcpkg
     steps:
       - uses: actions/checkout@v4
 
@@ -157,16 +162,31 @@ jobs:
       - run: brew install nasm
         if: ${{ matrix.args.triplet == 'x64-osx-dynamic' }}
 
-      - uses: ./.github/actions/vcpkg-setup
+      - run: |
+          mkdir -p "$binary_cache_path"
+          arch -x86_64 /usr/bin/true || softwareupdate --install-rosetta --agree-to-license
 
-      - name: Cache Binaries
-        uses: actions/cache@v5
+      - uses: ./.github/actions/vcpkg-setup
+        with:
+          install-vcpkg: true
+
+      - name: Restore binaries
+        uses: actions/cache/restore@v5
         with:
           path: ${{ env.binary_cache_path }}
-          key: vcpkg-binary-cache-${{ matrix.args.triplet }}
+          key: vcpkg-binary-cache-${{ matrix.args.triplet }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: vcpkg-binary-cache-${{ matrix.args.triplet }}-
 
       - name: Install vcpkg packages
         run: vcpkg install --overlay-ports=ports --overlay-triplets=triplets --triplet ${{ matrix.args.triplet }} --host-triplet ${{ matrix.args.triplet }}
+
+      # A failed build keeps the packages which are ready, so that paid time is not spent on them again
+      - name: Save binaries
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ env.binary_cache_path }}
+          key: vcpkg-binary-cache-${{ matrix.args.triplet }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - uses: ./.github/actions/vcpkg-export
         with:
@@ -184,25 +204,9 @@ jobs:
       fail-fast: true
       matrix:
         args:
-          - triplet: x64-windows-static
-            runner_image: windows-2022
-            identifier: x64-windows-2022-static
-            host_triplet: x64-windows-static
-
-          - triplet: arm64-windows-static-md
-            runner_image: windows-2022
-            identifier: arm64-windows-2022-static
-            host_triplet: x64-windows-static
-
           - triplet: x64-windows
             runner_image: windows-2022
             identifier: x64-windows-2022
-            host_triplet: x64-windows
-            store_symbols: true
-
-          - triplet: arm64-windows
-            runner_image: windows-2022
-            identifier: arm64-windows-2022
             host_triplet: x64-windows
             store_symbols: true
 
@@ -284,156 +288,40 @@ jobs:
       working-directory: ${{ github.workspace }}/SymStore
       run: aws --endpoint-url https://rgw.ctrl-c.liu.se s3 sync --size-only --exclude * --include *.dl_ --include *.pd_ . s3://openmw-sym
 
-  upload-deps:
+  release:
     needs:
       - windows
       - macos
       - linux
-
+    if: ${{ inputs.release != '' }}
     runs-on: ubuntu-latest
-
-    env:
-      file: TEST-${{ github.sha }}
-      branch: vcpkg-${{ github.sha }}
-
     permissions:
       contents: write
-
-    # non-master or tagged master only
-    if: ${{ github.ref_name != 'master' }}
-
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/download-artifact@v4
+      with:
+        merge-multiple: true
 
-    - name: Download all artifacts
-      uses: actions/download-artifact@v4
-
-    - name: Set file name
-      if: startsWith(github.ref, 'refs/tags/')
+    # The manifests have the format of https://gitlab.com/OpenMW/openmw-deps: a link, then a checksum with a file name
+    - name: Name the archives after the release and write manifests
+      env:
+        TAG: ${{ inputs.release }}
       run: |
-        echo "file=${{ github.ref_name }}" >> "$GITHUB_ENV"
-        echo "branch=vcpkg-${{ github.ref_name }}" >> "$GITHUB_ENV"
-
-    - name: Rename artifacts
-      run: |
-        mv vcpkg-x64-windows-2022-${{ github.sha }}/vcpkg-x64-windows-2022-${{ github.sha }}.7z vcpkg-x64-windows-2022-${{ env.file }}.7z
-        mv vcpkg-x64-windows-2022-pdb-${{ github.sha }}/vcpkg-x64-windows-2022-pdb-${{ github.sha }}.7z vcpkg-x64-windows-2022-pdb-${{ env.file }}.7z
-        mv vcpkg-arm64-windows-2022-${{ github.sha }}/vcpkg-arm64-windows-2022-${{ github.sha }}.7z vcpkg-arm64-windows-2022-${{ env.file }}.7z
-        mv vcpkg-arm64-windows-2022-pdb-${{ github.sha }}/vcpkg-arm64-windows-2022-pdb-${{ github.sha }}.7z vcpkg-arm64-windows-2022-pdb-${{ env.file }}.7z
-        mv vcpkg-arm64-osx-dynamic-${{ github.sha }}/vcpkg-arm64-osx-dynamic-${{ github.sha }}.7z vcpkg-arm64-osx-dynamic-${{ env.file }}.7z
-        mv vcpkg-x64-osx-dynamic-${{ github.sha }}/vcpkg-x64-osx-dynamic-${{ github.sha }}.7z vcpkg-x64-osx-dynamic-${{ env.file }}.7z
-        mv vcpkg-x64-linux-dynamic-${{ github.sha }}/vcpkg-x64-linux-dynamic-${{ github.sha }}.tar.xz vcpkg-x64-linux-dynamic-${{ env.file }}.tar.xz
-        mv vcpkg-arm64-linux-dynamic-${{ github.sha }}/vcpkg-arm64-linux-dynamic-${{ github.sha }}.tar.xz vcpkg-arm64-linux-dynamic-${{ env.file }}.tar.xz
+        for file in vcpkg-*-"$GITHUB_SHA".*; do
+          name="${file/$GITHUB_SHA/$TAG}"
+          mv "$file" "$name"
+          manifest="${name%.7z}"
+          manifest="${manifest%.tar.xz}-manifest.txt"
+          echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG/$name" > "$manifest"
+          sha512sum "$name" >> "$manifest"
+        done
+        ls -l
+        cat ./*-manifest.txt
 
     - name: Release
-      if: startsWith(github.ref, 'refs/tags/')
-      uses: softprops/action-gh-release@v2
-      with:
-        files: |
-          vcpkg-*-${{ env.file }}.7z
-          vcpkg-*-${{ env.file }}.tar.xz
-
-    - name: Setup ssh-agent
-      env:
-        SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-      if: ${{ env.SSH_PRIVATE_KEY != '' }}
-      uses: webfactory/ssh-agent@v0.9.0
-      with:
-        ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
-
-    - name: Import GPG key
-      id: import_gpg
-      env:
-        GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
-        GPG_PRIVATE_KEY_PASSPHRASE: ${{ secrets.GPG_PRIVATE_KEY_PASSPHRASE }}
-      if: ${{ env.GPG_PRIVATE_KEY != '' && env.GPG_PRIVATE_KEY_PASSPHRASE != '' }}
-      uses: crazy-max/ghaction-import-gpg@v6
-      with:
-        gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
-        passphrase: ${{ secrets.GPG_PRIVATE_KEY_PASSPHRASE }}
-
-    - name: Configure ssh known hosts for gitlab.com
-      env:
-        SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-      if: ${{ env.SSH_PRIVATE_KEY != '' }}
-      run: cat gitlab_known_hosts >> ~/.ssh/known_hosts
-
-    - name: Configure git user
-      run: |
-        git config --global user.email 'openmw-deps-build@users.noreply.github.com'
-        git config --global user.name 'openmw-deps-build'
-
-    - name: Configure git sign key
-      if: ${{ steps.import_gpg.outputs.fingerprint != '' }}
-      run: |
-        git config --global user.signkey ${{ steps.import_gpg.outputs.fingerprint }}
-        git config --global commit.gpgsign true
-
-    - name: Clone openmw-deps repository via SSH
-      env:
-        SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-        GIT_LFS_SKIP_SMUDGE: 1
-        # see https://github.com/git-lfs/git-lfs/issues/5749
-        GIT_CLONE_PROTECTION_ACTIVE: false
-      if: ${{ env.SSH_PRIVATE_KEY != '' }}
-      run: git clone git@gitlab.com:OpenMW/openmw-deps.git
-
-    - name: Clone openmw-deps repository via HTTPS
-      env:
-        SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-        GIT_LFS_SKIP_SMUDGE: 1
-        # see https://github.com/git-lfs/git-lfs/issues/5749
-        GIT_CLONE_PROTECTION_ACTIVE: false
-      if: ${{ env.SSH_PRIVATE_KEY == '' }}
-      run: git clone https://gitlab.com/OpenMW/openmw-deps.git
-
-    - uses: ./.github/actions/manifest-setup
-      with:
-        file-pattern: vcpkg-*-windows-*-${{ env.file }}
-        subdirectory: windows
-
-    - uses: ./.github/actions/manifest-setup
-      with:
-        file-pattern: vcpkg-*-osx-dynamic-${{ env.file }}
-        subdirectory: macos
-
-    - uses: ./.github/actions/manifest-setup
-      with:
-        file-pattern: vcpkg-*-linux-dynamic-${{ env.file }}
-        subdirectory: linux
-
-    - name: Generate commit message
       env:
         GH_TOKEN: ${{ github.token }}
-      working-directory: ${{ github.workspace }}/openmw-deps
-      run: |
-        echo Add vcpkg package urls built at ${{ github.sha }} > commit_message.txt
-        echo >> commit_message.txt
-        printf 'Pushed by ' >> commit_message.txt
-        url=$(gh run --repo ${{ github.repository }} view ${{ github.run_id }} --json jobs --jq '.jobs[] | select(.name == "upload-deps") | .url')
-        echo "${url:?}" >> commit_message.txt
-        echo >> commit_message.txt
-
-    - name: Commit generated metadata
-      working-directory: ${{ github.workspace }}/openmw-deps
-      run: |
-        git checkout -b ${{ env.branch }}
-        git add windows/vcpkg-*-manifest.txt
-        git add macos/vcpkg-*-manifest.txt
-        git add linux/vcpkg-*-manifest.txt
-        git commit -F commit_message.txt
-
-    - name: Verify commit to openmw-deps repository
-      if: ${{ steps.import_gpg.outputs.fingerprint != '' }}
-      working-directory: ${{ github.workspace }}/openmw-deps
-      run: git verify-commit HEAD
-
-    - name: Push generated metadata to gitlab
-      env:
-        SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-      # Make sure only signed commits are pushed
-      if: ${{ vars.PUSH_URL != '' && env.SSH_PRIVATE_KEY != '' && steps.import_gpg.outputs.fingerprint != '' }}
-      working-directory: ${{ github.workspace }}/openmw-deps
-      run: |
-        git remote set-url --push origin "${{ vars.PUSH_URL }}"
-        git push origin ${{ env.branch }}
+        TAG: ${{ inputs.release }}
+      run: >
+        gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG"
+        --notes "Dependencies of OpenMW with https://github.com/Lezenford/osg/tree/mfr" vcpkg-*

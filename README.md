@@ -1,5 +1,15 @@
 # openmw-deps-build
 
+> **Форк для сборки Morrowind Fullrest Repack**, ветка `mfr`. От репозитория OpenMW отличается двумя вещами:
+>
+> - OSG берется из ветки `mfr` форка [Lezenford/osg](https://github.com/Lezenford/osg/tree/mfr). Новая правка: коммит в эту
+>   ветку, затем его номер в `REF` в `ports/openmw-osg/portfile.cmake`. Остальные библиотеки — тех же версий, что в теге OpenMW,
+>   от которого идет ветка.
+> - Сборка только ручная: Actions → Build → Run workflow на ветке `mfr`. macOS собирается на платной машине Namespace.
+>   Поле `release` выкладывает архивы в релиз с этим тегом, движок скачивает их оттуда.
+>
+> Форк временный: когда OpenMW выпустит зависимости с нужными правками, он не нужен.
+
 This is a repository to host CI jobs to build dependencies for OpenMW via vcpkg to be cached as binary artifacts at [https://gitlab.com/OpenMW/openmw-deps](https://gitlab.com/OpenMW/openmw-deps). Dependencies are pushed to `openmw-deps` on release.
 
 ## Local Dependency Installation

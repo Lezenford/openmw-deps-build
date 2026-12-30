@@ -11,12 +11,12 @@ if(VCPKG_TARGET_IS_OSX)
   )
 endif()
 
-vcpkg_from_github(
+# Branch mfr: e568aace1e62de021df9955c62429cbe55516fd3 of OpenMW/osg and our changes on top of it
+vcpkg_from_git(
     OUT_SOURCE_PATH SOURCE_PATH
-    REPO OpenMW/osg
-    REF e568aace1e62de021df9955c62429cbe55516fd3
-    SHA512 3bac08eec41549e81dca176bf28c796dad488c25ea4c9a005f211db884c78468f3efd1823d716e4b54c4555cc32ff1d621317659edfdaa21c3cb5c4f5e8cca15
-    HEAD_REF 3.6
+    URL https://github.com/Lezenford/osg.git
+    REF d0e92b27e4bb79d2205c9a39da352991694f0653
+    HEAD_REF mfr
     PATCHES ${PATCHES}
 )
 
