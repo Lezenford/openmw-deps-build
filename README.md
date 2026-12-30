@@ -5,7 +5,8 @@
 > - OSG берется из ветки `mfr` форка [Lezenford/osg](https://github.com/Lezenford/osg/tree/mfr). Новая правка: коммит в эту
 >   ветку, затем его номер в `REF` в `ports/openmw-osg/portfile.cmake`. Остальные библиотеки — тех же версий, что в теге OpenMW,
 >   от которого идет ветка.
-> - Сборка только ручная: Actions → Build → Run workflow на ветке `mfr`. macOS собирается на платной машине Namespace.
+> - Сборка только ручная: Actions → Build → Run workflow на ветке `mfr`. macOS собирается на платной
+>   машине Namespace, Windows — на платной BuildPulse, Linux — на бесплатной.
 >   Поле `release` выкладывает архивы в релиз с этим тегом, движок скачивает их оттуда.
 >
 > Форк временный: когда OpenMW выпустит зависимости с нужными правками, он не нужен.

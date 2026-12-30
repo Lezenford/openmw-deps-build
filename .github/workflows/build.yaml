@@ -1,6 +1,6 @@
 name: Build
 
-# Manual only: macOS is built on paid runners, a push must not spend money
+# Manual only: Windows and macOS are built on paid runners, a push must not spend money
 on:
   workflow_dispatch:
     inputs:
@@ -205,7 +205,8 @@ jobs:
       matrix:
         args:
           - triplet: x64-windows
-            runner_image: windows-2022
+            # 8 cores, billed per minute by buildpulse.io
+            runner_image: bp-windows-latest-x64-8x
             identifier: x64-windows-2022
             host_triplet: x64-windows
             store_symbols: true
@@ -216,6 +217,7 @@ jobs:
     env:
       binary_cache_path: 'C:\vcpkg-binary-cache\'
       VCPKG_BINARY_SOURCES: 'clear;files,C:\vcpkg-binary-cache\,readwrite'
+      VCPKG_INSTALLATION_ROOT: 'C:\vcpkg-mfr'
 
     steps:
     - uses: actions/checkout@v4
@@ -227,17 +229,33 @@ jobs:
           core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
           core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
 
+    # The runner may have no vcpkg or another copy of it. The action with install-vcpkg writes a PATH for bash only
+    - name: Get vcpkg
+      run: |
+        New-Item -ItemType Directory -Force "$env:binary_cache_path" | Out-Null
+        git clone https://github.com/microsoft/vcpkg.git "$env:VCPKG_INSTALLATION_ROOT"
+        "$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_PATH
+        "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
+
     - uses: ./.github/actions/vcpkg-setup
 
-    - name: Cache Binaries
-      uses: actions/cache@v5
+    - name: Restore binaries
+      uses: actions/cache/restore@v5
       with:
         path: ${{ env.binary_cache_path }}
-        key: vcpkg-binary-cache-${{ matrix.args.triplet }}
+        key: vcpkg-binary-cache-${{ matrix.args.triplet }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: vcpkg-binary-cache-${{ matrix.args.triplet }}-
 
     - name: Install vcpkg packages
       run: >
         vcpkg install --overlay-ports=ports --overlay-triplets=triplets --host-triplet ${{ matrix.args.host_triplet }} --triplet ${{ matrix.args.triplet }}
+
+    - name: Save binaries
+      if: ${{ !cancelled() }}
+      uses: actions/cache/save@v5
+      with:
+        path: ${{ env.binary_cache_path }}
+        key: vcpkg-binary-cache-${{ matrix.args.triplet }}-${{ github.run_id }}-${{ github.run_attempt }}
 
     - uses: ./.github/actions/vcpkg-export
       with:
