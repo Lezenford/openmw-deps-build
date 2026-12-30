@@ -15,7 +15,7 @@ endif()
 vcpkg_from_git(
     OUT_SOURCE_PATH SOURCE_PATH
     URL https://github.com/Lezenford/osg.git
-    REF d0e92b27e4bb79d2205c9a39da352991694f0653
+    REF b07197930f8ae817f251a554f404c8fc37db71af
     HEAD_REF mfr
     PATCHES ${PATCHES}
 )
