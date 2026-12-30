@@ -4,6 +4,15 @@ name: Build
 on:
   workflow_dispatch:
     inputs:
+      platform:
+        description: What to build, a release needs all
+        type: choice
+        default: all
+        options:
+        - all
+        - linux
+        - windows
+        - macos
       release:
         description: Publish the archives as a release with this tag, for example 2026-11-05-mfr1; empty - only build
         type: string
@@ -14,6 +23,7 @@ env:
 
 jobs:
   linux:
+    if: ${{ contains(fromJSON('["all", "linux"]'), inputs.platform) }}
     strategy:
       fail-fast: true
       matrix:
@@ -106,11 +116,8 @@ jobs:
           output-name: vcpkg-export
           export-type: raw
 
+      # Debug sections make the archive four times larger
       - name: Repackage binaries for debuginfod server
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-        if: ${{ env.AWS_ACCESS_KEY_ID != '' && env.AWS_SECRET_ACCESS_KEY != '' }}
         run: ./store-symbols.sh -a $GITHUB_WORKSPACE/vcpkg-export
 
       - run: tar -caf vcpkg-${{ matrix.args.triplet }}-${{ github.sha }}.tar.xz vcpkg-export/
@@ -133,6 +140,7 @@ jobs:
           aws --endpoint-url https://rgw.ctrl-c.liu.se s3 sync --size-only . s3://openmw-sym
 
   macos:
+    if: ${{ contains(fromJSON('["all", "macos"]'), inputs.platform) }}
     strategy:
       fail-fast: false
       matrix:
@@ -200,6 +208,7 @@ jobs:
           path: ${{ github.workspace }}/vcpkg-${{ matrix.args.triplet }}-${{ github.sha }}.7z
 
   windows:
+    if: ${{ contains(fromJSON('["all", "windows"]'), inputs.platform) }}
     strategy:
       fail-fast: true
       matrix:
@@ -238,6 +247,15 @@ jobs:
         "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
 
     - uses: ./.github/actions/vcpkg-setup
+
+    # Renaming a directory with a trailing slash fails on this runner: "The parameter is incorrect"
+    - name: Fix renaming of directories in vcpkg-boost
+      run: |
+        $file = "$env:VCPKG_INSTALLATION_ROOT\ports\vcpkg-boost\boost-install.cmake"
+        $text = Get-Content $file -Raw
+        $fixed = $text.Replace('"${arg_SOURCE_PATH}/" "${arg_SOURCE_PATH}.tmp/"', '"${arg_SOURCE_PATH}" "${arg_SOURCE_PATH}.tmp"').Replace('"${arg_SOURCE_PATH}.tmp/" "${target_path}"', '"${arg_SOURCE_PATH}.tmp" "${target_path}"')
+        if ($fixed -eq $text) { throw "Nothing to fix in $file" }
+        Set-Content $file $fixed -NoNewline
 
     - name: Restore binaries
       uses: actions/cache/restore@v5
